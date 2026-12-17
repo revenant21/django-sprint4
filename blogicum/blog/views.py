@@ -7,15 +7,19 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
 from .forms import CommentForm, PostForm, UserEditForm
-from .models import Category, Comment, Post
+from .models import Category, Post
 
 User = get_user_model()
 
 POSTS_PER_PAGE = 10
 
 
-def get_posts_queryset(apply_filters=True, annotate_comments=True):
-    queryset = Post.objects.select_related('category', 'location', 'author')
+def get_posts_queryset(
+    queryset=None, apply_filters=True, annotate_comments=True
+):
+    if queryset is None:
+        queryset = Post.objects
+    queryset = queryset.select_related('category', 'location', 'author')
     if apply_filters:
         queryset = queryset.filter(
             is_published=True,
@@ -45,6 +49,7 @@ def post_detail(request, post_id):
     )
     if post.author != request.user and (
         not post.is_published
+        or not post.category
         or not post.category.is_published
         or post.pub_date > timezone.now()
     ):
@@ -62,7 +67,7 @@ def category_posts(request, category_slug):
     category = get_object_or_404(
         Category, slug=category_slug, is_published=True
     )
-    posts = get_posts_queryset().filter(category=category)
+    posts = get_posts_queryset(queryset=category.posts)
     page_obj = paginate_page(request, posts)
     return render(
         request,
@@ -74,8 +79,8 @@ def category_posts(request, category_slug):
 def profile(request, username):
     profile_user = get_object_or_404(User, username=username)
     apply_filters = request.user != profile_user
-    posts = get_posts_queryset(apply_filters=apply_filters).filter(
-        author=profile_user
+    posts = get_posts_queryset(
+        queryset=profile_user.posts, apply_filters=apply_filters
     )
     page_obj = paginate_page(request, posts)
     return render(
@@ -143,9 +148,15 @@ def add_comment(request, post_id):
     return redirect('blog:post_detail', post_id=post_id)
 
 
+def get_comment_by_id(post_id, comment_id):
+    """Retrieve a comment belonging to the specified post or raise 404."""
+    post = get_object_or_404(Post, pk=post_id)
+    return get_object_or_404(post.comments, pk=comment_id)
+
+
 @login_required
 def edit_comment(request, post_id, comment_id):
-    comment = get_object_or_404(Comment, pk=comment_id, post_id=post_id)
+    comment = get_comment_by_id(post_id, comment_id)
     if comment.author != request.user:
         return redirect('blog:post_detail', post_id=post_id)
     form = CommentForm(request.POST or None, instance=comment)
@@ -161,7 +172,7 @@ def edit_comment(request, post_id, comment_id):
 
 @login_required
 def delete_comment(request, post_id, comment_id):
-    comment = get_object_or_404(Comment, pk=comment_id, post_id=post_id)
+    comment = get_comment_by_id(post_id, comment_id)
     if comment.author != request.user:
         return redirect('blog:post_detail', post_id=post_id)
     if request.method == 'POST':
